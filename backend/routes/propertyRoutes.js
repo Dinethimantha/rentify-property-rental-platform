@@ -7,7 +7,9 @@ const {
     getMyProperties,
     getMyPropertyById,
     updateProperty,
-    deleteProperty
+    deleteProperty,
+    getPublicProperties,
+    getPublicPropertyById
 } = require("../controllers/propertyController");
 
 const {
@@ -15,22 +17,28 @@ const {
     authorize
 } = require("../middleware/authMiddleware");
 
-// All routes require an authenticated owner
+// Public property listing
+router.get("/public", getPublicProperties);
+
+// Public property details
+router.get("/public/:id", getPublicPropertyById);
+
+// All remaining routes require an authenticated owner
 router.use(protect, authorize("owner"));
 
-// POST /api/properties
+// Create property
 router.post("/", createProperty);
 
-// GET /api/properties/my-properties
+// Get owner's properties
 router.get("/my-properties", getMyProperties);
 
-// GET /api/properties/my-properties/:id
+// Get single owner's property
 router.get("/my-properties/:id", getMyPropertyById);
 
-// PUT /api/properties/:id
+// Update property
 router.put("/:id", updateProperty);
 
-// DELETE /api/properties/:id
+// Delete property
 router.delete("/:id", deleteProperty);
 
 module.exports = router;

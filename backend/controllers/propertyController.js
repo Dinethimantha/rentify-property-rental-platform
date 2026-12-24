@@ -215,7 +215,6 @@ const updateProperty = async (req, res) => {
 
         Object.assign(property, updates);
 
-        // Updated properties must be reviewed again
         property.status = "pending";
         property.rejectionReason = "";
 
@@ -285,10 +284,230 @@ const deleteProperty = async (req, res) => {
     }
 };
 
+// Get public available properties with search, filters and pagination
+const getPublicProperties = async (req, res) => {
+    try {
+        const {
+            search,
+            city,
+            district,
+            propertyType,
+            minRent,
+            maxRent,
+            rentFrequency,
+            bedrooms,
+            page = 1,
+            limit = 10
+        } = req.query;
+
+        const currentPage = Math.max(1, parseInt(page, 10) || 1);
+        const pageLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
+
+        const filter = {
+            status: "available"
+        };
+
+        if (search?.trim()) {
+            filter.$or = [
+                { title: { $regex: search.trim(), $options: "i" } },
+                { description: { $regex: search.trim(), $options: "i" } },
+                { "address.city": { $regex: search.trim(), $options: "i" } },
+                { "address.district": { $regex: search.trim(), $options: "i" } }
+            ];
+        }
+
+        if (city?.trim()) {
+            filter["address.city"] = {
+                $regex: `^${city.trim()}$`,
+                $options: "i"
+            };
+        }
+
+        if (district?.trim()) {
+            filter["address.district"] = {
+                $regex: `^${district.trim()}$`,
+                $options: "i"
+            };
+        }
+
+        if (propertyType) {
+            const allowedTypes = [
+                "house",
+                "apartment",
+                "room",
+                "annex",
+                "commercial",
+                "land"
+            ];
+
+            if (!allowedTypes.includes(propertyType)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid property type"
+                });
+            }
+
+            filter.propertyType = propertyType;
+        }
+
+        if (rentFrequency) {
+            const allowedFrequencies = [
+                "daily",
+                "weekly",
+                "monthly",
+                "yearly"
+            ];
+
+            if (!allowedFrequencies.includes(rentFrequency)) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid rent frequency"
+                });
+            }
+
+            filter.rentFrequency = rentFrequency;
+        }
+
+        if (minRent !== undefined || maxRent !== undefined) {
+            filter.rentAmount = {};
+
+            if (minRent !== undefined) {
+                const minimum = Number(minRent);
+
+                if (!Number.isFinite(minimum) || minimum < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid minimum rent amount"
+                    });
+                }
+
+                filter.rentAmount.$gte = minimum;
+            }
+
+            if (maxRent !== undefined) {
+                const maximum = Number(maxRent);
+
+                if (!Number.isFinite(maximum) || maximum < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "Invalid maximum rent amount"
+                    });
+                }
+
+                filter.rentAmount.$lte = maximum;
+            }
+
+            if (
+                filter.rentAmount.$gte !== undefined &&
+                filter.rentAmount.$lte !== undefined &&
+                filter.rentAmount.$gte > filter.rentAmount.$lte
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Minimum rent cannot exceed maximum rent"
+                });
+            }
+        }
+
+        if (bedrooms !== undefined) {
+            const bedroomCount = Number(bedrooms);
+
+            if (!Number.isInteger(bedroomCount) || bedroomCount < 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid bedroom count"
+                });
+            }
+
+            filter.bedrooms = { $gte: bedroomCount };
+        }
+
+        const skip = (currentPage - 1) * pageLimit;
+
+        const [properties, totalProperties] = await Promise.all([
+            Property.find(filter)
+                .populate("owner", "name")
+                .sort({ isFeatured: -1, createdAt: -1 })
+                .skip(skip)
+                .limit(pageLimit),
+
+            Property.countDocuments(filter)
+        ]);
+
+        return res.status(200).json({
+            success: true,
+            count: properties.length,
+            totalProperties,
+            currentPage,
+            totalPages: Math.ceil(totalProperties / pageLimit),
+            properties
+        });
+
+    } catch (error) {
+        console.error("Get Public Properties Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve available properties"
+        });
+    }
+};
+
+// Get public property details and increment views
+const getPublicPropertyById = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        if (!mongoose.isValidObjectId(id)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid property ID"
+            });
+        }
+
+        const property = await Property.findOneAndUpdate(
+            {
+                _id: id,
+                status: "available"
+            },
+            {
+                $inc: { views: 1 }
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        ).populate("owner", "name");
+
+        if (!property) {
+            return res.status(404).json({
+                success: false,
+                message: "Property not found or is not available"
+            });
+        }
+
+        return res.status(200).json({
+            success: true,
+            message: "Property details retrieved successfully",
+            property
+        });
+
+    } catch (error) {
+        console.error("Get Public Property Details Error:", error);
+
+        return res.status(500).json({
+            success: false,
+            message: "Failed to retrieve property details"
+        });
+    }
+};
+
 module.exports = {
     createProperty,
     getMyProperties,
     getMyPropertyById,
     updateProperty,
-    deleteProperty
+    deleteProperty,
+    getPublicProperties,
+    getPublicPropertyById
 };
