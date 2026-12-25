@@ -261,6 +261,8 @@ const getRentalApplicationById = async (req, res) => {
 
 // Approve or reject application
 const reviewRentalApplication = async (req, res) => {
+    let session;
+
     try {
         const { id } = req.params;
         const { status, ownerResponse = "" } = req.body;
@@ -286,44 +288,122 @@ const reviewRentalApplication = async (req, res) => {
             });
         }
 
-        const application = await RentalApplication.findOne({
-            _id: id,
-            owner: req.user._id
+        session = await mongoose.startSession();
+
+        let autoRejectedCount = 0;
+
+        await session.withTransaction(async () => {
+            const application = await RentalApplication.findOne({
+                _id: id,
+                owner: req.user._id
+            }).session(session);
+
+            if (!application) {
+                const error = new Error("Rental application not found");
+                error.statusCode = 404;
+                throw error;
+            }
+
+            if (application.status !== "pending") {
+                const error = new Error("Only pending applications can be reviewed");
+                error.statusCode = 400;
+                throw error;
+            }
+
+            const reviewedAt = new Date();
+
+            if (status === "approved") {
+                // Mark property as rented only if it is still available
+                const property = await Property.findOneAndUpdate(
+                    {
+                        _id: application.property,
+                        owner: req.user._id,
+                        status: "available"
+                    },
+                    {
+                        $set: {
+                            status: "rented"
+                        }
+                    },
+                    {
+                        new: true,
+                        runValidators: true,
+                        session
+                    }
+                );
+
+                if (!property) {
+                    const error = new Error(
+                        "This property is no longer available. It may already be rented or another application has been approved."
+                    );
+                    error.statusCode = 409;
+                    throw error;
+                }
+
+                // Approve selected application
+                application.status = "approved";
+                application.ownerResponse = ownerResponse.trim();
+                application.reviewedAt = reviewedAt;
+
+                await application.save({ session });
+
+                // Automatically reject other pending applications
+                const otherApplications = await RentalApplication.updateMany(
+                    {
+                        property: application.property,
+                        _id: { $ne: application._id },
+                        status: "pending"
+                    },
+                    {
+                        $set: {
+                            status: "rejected",
+                            ownerResponse: "This property is no longer available because another rental application has been approved.",
+                            reviewedAt
+                        }
+                    },
+                    {
+                        session
+                    }
+                );
+
+                autoRejectedCount = otherApplications.modifiedCount;
+
+            } else {
+                // Reject only the selected application
+                application.status = "rejected";
+                application.ownerResponse = ownerResponse.trim();
+                application.reviewedAt = reviewedAt;
+
+                await application.save({ session });
+            }
         });
 
-        if (!application) {
-            return res.status(404).json({
-                success: false,
-                message: "Rental application not found"
-            });
-        }
-
-        if (application.status !== "pending") {
-            return res.status(400).json({
-                success: false,
-                message: "Only pending applications can be reviewed"
-            });
-        }
-
-        application.status = status;
-        application.ownerResponse = ownerResponse.trim();
-        application.reviewedAt = new Date();
-
-        await application.save();
+        const updatedApplication = await RentalApplication.findById(id)
+            .populate("tenant", "name email phone")
+            .populate("owner", "name email phone")
+            .populate("property", "title propertyType rentAmount rentFrequency address status");
 
         return res.status(200).json({
             success: true,
-            message: `Rental application ${status} successfully`,
-            application
+            message: status === "approved"
+                ? "Rental application approved and property marked as rented successfully"
+                : "Rental application rejected successfully",
+            application: updatedApplication,
+            ...(status === "approved" && { autoRejectedCount })
         });
 
     } catch (error) {
         console.error("Review Rental Application Error:", error);
 
-        return res.status(500).json({
+        return res.status(error.statusCode || 500).json({
             success: false,
-            message: "Failed to review rental application"
+            message: error.message || "Failed to review rental application"
         });
+
+    } finally {
+        if (session) {
+            await session.endSession();
+        }
     }
 };
 
