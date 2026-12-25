@@ -12,6 +12,7 @@ const adminPropertyRoutes = require("./routes/adminPropertyRoutes");
 const rentalApplicationRoutes = require("./routes/rentalApplicationRoutes");
 const rentalAgreementRoutes = require("./routes/rentalAgreementRoutes");
 const rentPaymentRoutes = require("./routes/rentPaymentRoutes");
+const maintenanceRequestRoutes = require("./routes/maintenanceRequestRoutes");
 
 dotenv.config();
 
@@ -34,6 +35,7 @@ app.use("/api/admin/properties", adminPropertyRoutes);
 app.use("/api/rental-applications", rentalApplicationRoutes);
 app.use("/api/rental-agreements", rentalAgreementRoutes);
 app.use("/api/rent-payments", rentPaymentRoutes);
+app.use("/api/maintenance-requests", maintenanceRequestRoutes);
 
 // Home route
 app.get("/", (req, res) => {
