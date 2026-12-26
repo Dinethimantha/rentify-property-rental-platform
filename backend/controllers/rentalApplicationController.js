@@ -2,6 +2,16 @@
 const mongoose = require("mongoose");
 const RentalApplication = require("../models/RentalApplication");
 const Property = require("../models/Property");
+const Notification = require("../models/Notification");
+
+// Safely create a notification without affecting the main operation
+const createNotification = async (data) => {
+    try {
+        await Notification.create(data);
+    } catch (error) {
+        console.error("Notification Creation Error:", error);
+    }
+};
 
 // Submit rental application
 const createRentalApplication = async (req, res) => {
@@ -94,6 +104,16 @@ const createRentalApplication = async (req, res) => {
             message: message.trim(),
             moveInDate: parsedMoveInDate,
             numberOfOccupants: occupants
+        });
+
+        await createNotification({
+            recipient: property.owner,
+            sender: req.user._id,
+            type: "rental_application",
+            title: "New Rental Application",
+            message: `${req.user.name} submitted a rental application for ${property.title}.`,
+            relatedModel: "RentalApplication",
+            relatedId: application._id
         });
 
         return res.status(201).json({
@@ -291,6 +311,8 @@ const reviewRentalApplication = async (req, res) => {
         session = await mongoose.startSession();
 
         let autoRejectedCount = 0;
+        let selectedApplication = null;
+        let autoRejectedApplications = [];
 
         await session.withTransaction(async () => {
             const application = await RentalApplication.findOne({
@@ -347,6 +369,23 @@ const reviewRentalApplication = async (req, res) => {
 
                 await application.save({ session });
 
+                selectedApplication = {
+                    _id: application._id,
+                    tenant: application.tenant,
+                    property: application.property,
+                    status: "approved"
+                };
+
+                // Get other pending applications before rejecting them
+                autoRejectedApplications = await RentalApplication.find({
+                    property: application.property,
+                    _id: { $ne: application._id },
+                    status: "pending"
+                })
+                    .select("_id tenant")
+                    .session(session)
+                    .lean();
+
                 // Automatically reject other pending applications
                 const otherApplications = await RentalApplication.updateMany(
                     {
@@ -375,8 +414,55 @@ const reviewRentalApplication = async (req, res) => {
                 application.reviewedAt = reviewedAt;
 
                 await application.save({ session });
+
+                selectedApplication = {
+                    _id: application._id,
+                    tenant: application.tenant,
+                    property: application.property,
+                    status: "rejected"
+                };
             }
         });
+
+        // Send notifications after successful transaction
+        if (selectedApplication) {
+            const property = await Property.findById(
+                selectedApplication.property
+            ).select("title");
+
+            const propertyTitle = property?.title || "the property";
+
+            await createNotification({
+                recipient: selectedApplication.tenant,
+                sender: req.user._id,
+                type: "rental_application",
+                title: status === "approved"
+                    ? "Rental Application Approved"
+                    : "Rental Application Rejected",
+                message: status === "approved"
+                    ? `Your rental application for ${propertyTitle} has been approved.`
+                    : `Your rental application for ${propertyTitle} has been rejected.${ownerResponse.trim() ? ` Owner response: ${ownerResponse.trim()}` : ""}`,
+                relatedModel: "RentalApplication",
+                relatedId: selectedApplication._id
+            });
+
+            // Notify tenants whose applications were automatically rejected
+            if (status === "approved" && autoRejectedApplications.length > 0) {
+                await Promise.all(
+                    autoRejectedApplications.map((otherApplication) =>
+                        createNotification({
+                            recipient: otherApplication.tenant,
+                            sender: req.user._id,
+                            type: "rental_application",
+                            title: "Rental Application Rejected",
+                            message: `Your rental application for ${propertyTitle} was automatically rejected because another application for this property was approved.`,
+                            relatedModel: "RentalApplication",
+                            relatedId: otherApplication._id
+                        })
+                    )
+                );
+            }
+        }
 
         const updatedApplication = await RentalApplication.findById(id)
             .populate("tenant", "name email phone")
