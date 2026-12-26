@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const MaintenanceRequest = require("../models/MaintenanceRequest");
 const RentalAgreement = require("../models/RentalAgreement");
+const Notification = require("../models/Notification");
 
 const VALID_CATEGORIES = [
     "plumbing",
@@ -39,6 +40,14 @@ const ALLOWED_TRANSITIONS = {
     resolved: ["closed"],
     rejected: [],
     closed: []
+};
+
+const createNotification = async (data) => {
+    try {
+        await Notification.create(data);
+    } catch (error) {
+        console.error("Notification Creation Error:", error);
+    }
 };
 
 const validateImages = (images) => {
@@ -216,6 +225,16 @@ const createMaintenanceRequest = async (req, res) => {
             category,
             priority: selectedPriority,
             images: imageValidation.images
+        });
+
+        await createNotification({
+            recipient: agreement.owner,
+            sender: req.user._id,
+            type: "maintenance_request",
+            title: "New Maintenance Request",
+            message: `${req.user.name} submitted a maintenance request: ${cleanTitle}. Priority: ${selectedPriority}.`,
+            relatedModel: "MaintenanceRequest",
+            relatedId: maintenanceRequest._id
         });
 
         const populatedRequest = await populateMaintenanceRequest(
@@ -486,6 +505,48 @@ const updateMaintenanceRequestStatus = async (req, res) => {
         }
 
         await maintenanceRequest.save();
+
+        const statusMessages = {
+            under_review: {
+                title: "Maintenance Request Under Review",
+                message: `Your maintenance request "${maintenanceRequest.title}" is now under review.`
+            },
+            approved: {
+                title: "Maintenance Request Approved",
+                message: `Your maintenance request "${maintenanceRequest.title}" has been approved.`
+            },
+            rejected: {
+                title: "Maintenance Request Rejected",
+                message: `Your maintenance request "${maintenanceRequest.title}" has been rejected.`
+            },
+            in_progress: {
+                title: "Maintenance Work Started",
+                message: `Work has started on your maintenance request "${maintenanceRequest.title}".`
+            },
+            resolved: {
+                title: "Maintenance Request Resolved",
+                message: `Your maintenance request "${maintenanceRequest.title}" has been marked as resolved.`
+            },
+            closed: {
+                title: "Maintenance Request Closed",
+                message: `Your maintenance request "${maintenanceRequest.title}" has been closed.`
+            }
+        };
+
+        const notificationDetails = statusMessages[status];
+
+        await createNotification({
+            recipient: maintenanceRequest.tenant,
+            sender: req.user._id,
+            type: "maintenance_request",
+            title: notificationDetails.title,
+            message: notificationDetails.message +
+                (maintenanceRequest.ownerResponse
+                    ? ` Owner response: ${maintenanceRequest.ownerResponse}`
+                    : ""),
+            relatedModel: "MaintenanceRequest",
+            relatedId: maintenanceRequest._id
+        });
 
         const updatedRequest = await populateMaintenanceRequest(
             MaintenanceRequest.findById(maintenanceRequest._id)
