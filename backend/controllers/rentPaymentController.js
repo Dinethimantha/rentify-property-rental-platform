@@ -3,6 +3,16 @@ const mongoose = require("mongoose");
 
 const RentPayment = require("../models/RentPayment");
 const RentalAgreement = require("../models/RentalAgreement");
+const Notification = require("../models/Notification");
+
+// Safely create notification
+const createNotification = async (data) => {
+    try {
+        await Notification.create(data);
+    } catch (error) {
+        console.error("Notification Creation Error:", error);
+    }
+};
 
 const createRentPayment = async (req, res) => {
     try {
@@ -89,6 +99,16 @@ const createRentPayment = async (req, res) => {
             billingPeriodStart: startDate,
             billingPeriodEnd: endDate,
             dueDate: paymentDueDate
+        });
+
+        await createNotification({
+            recipient: agreement.tenant,
+            sender: req.user._id,
+            type: "rent_payment",
+            title: "New Rent Payment Due",
+            message: `A rent payment of ${agreement.rentAmount} has been created for ${agreement.property.title}. Payment is due on ${paymentDueDate.toLocaleDateString()}.`,
+            relatedModel: "RentPayment",
+            relatedId: payment._id
         });
 
         const populatedPayment = await RentPayment.findById(payment._id)
@@ -311,6 +331,16 @@ const submitRentPayment = async (req, res) => {
 
         await payment.save();
 
+        await createNotification({
+            recipient: payment.owner,
+            sender: req.user._id,
+            type: "rent_payment",
+            title: "Rent Payment Submitted",
+            message: `The tenant has submitted a rent payment of ${payment.amount}. Please verify the payment.`,
+            relatedModel: "RentPayment",
+            relatedId: payment._id
+        });
+
         return res.status(200).json({
             success: true,
             message: "Rent payment submitted successfully. Awaiting owner verification.",
@@ -371,6 +401,20 @@ const reviewRentPayment = async (req, res) => {
         }
 
         await payment.save();
+
+        await createNotification({
+            recipient: payment.tenant,
+            sender: req.user._id,
+            type: "rent_payment",
+            title: status === "paid"
+                ? "Rent Payment Confirmed"
+                : "Rent Payment Rejected",
+            message: status === "paid"
+                ? `Your rent payment of ${payment.amount} has been verified successfully.`
+                : `Your rent payment of ${payment.amount} has been rejected.${payment.ownerResponse ? ` Owner response: ${payment.ownerResponse}` : ""}`,
+            relatedModel: "RentPayment",
+            relatedId: payment._id
+        });
 
         return res.status(200).json({
             success: true,
