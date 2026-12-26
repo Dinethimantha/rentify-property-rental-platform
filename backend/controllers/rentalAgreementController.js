@@ -3,6 +3,16 @@ const mongoose = require("mongoose");
 const RentalAgreement = require("../models/RentalAgreement");
 const RentalApplication = require("../models/RentalApplication");
 const Property = require("../models/Property");
+const Notification = require("../models/Notification");
+
+// Safely create notification
+const createNotification = async (data) => {
+    try {
+        await Notification.create(data);
+    } catch (error) {
+        console.error("Notification Creation Error:", error);
+    }
+};
 
 // Create rental agreement
 const createRentalAgreement = async (req, res) => {
@@ -103,6 +113,17 @@ const createRentalAgreement = async (req, res) => {
             startDate: parsedStartDate,
             endDate: parsedEndDate,
             terms: terms.trim()
+        });
+
+        // Notify tenant about the new agreement
+        await createNotification({
+            recipient: application.tenant,
+            sender: req.user._id,
+            type: "rental_agreement",
+            title: "New Rental Agreement",
+            message: `A rental agreement has been created for ${property.title}. Please review and respond to the agreement.`,
+            relatedModel: "RentalAgreement",
+            relatedId: agreement._id
         });
 
         const populatedAgreement = await RentalAgreement.findById(agreement._id)
@@ -364,6 +385,26 @@ const respondToRentalAgreement = async (req, res) => {
         }
 
         await agreement.save();
+
+        const property = await Property.findById(agreement.property)
+            .select("title");
+
+        const propertyTitle = property?.title || "the property";
+
+        // Notify owner about tenant's response
+        await createNotification({
+            recipient: agreement.owner,
+            sender: req.user._id,
+            type: "rental_agreement",
+            title: status === "accepted"
+                ? "Rental Agreement Accepted"
+                : "Rental Agreement Rejected",
+            message: status === "accepted"
+                ? `The tenant has accepted the rental agreement for ${propertyTitle}.`
+                : `The tenant has rejected the rental agreement for ${propertyTitle}.${tenantResponse.trim() ? ` Tenant response: ${tenantResponse.trim()}` : ""}`,
+            relatedModel: "RentalAgreement",
+            relatedId: agreement._id
+        });
 
         const updatedAgreement = await RentalAgreement.findById(agreement._id)
             .populate("property", "title propertyType rentAmount rentFrequency address")
