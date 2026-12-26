@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 
 const PropertyInspection = require("../models/PropertyInspection");
 const RentalAgreement = require("../models/RentalAgreement");
+const Notification = require("../models/Notification");
 
 const VALID_INSPECTION_TYPES = [
     "routine",
@@ -21,6 +22,14 @@ const VALID_STATUSES = [
     "completed",
     "cancelled"
 ];
+
+const createNotification = async (data) => {
+    try {
+        await Notification.create(data);
+    } catch (error) {
+        console.error("Notification Creation Error:", error);
+    }
+};
 
 const populateInspection = (query) => {
     return query
@@ -157,6 +166,28 @@ const createInspection = async (req, res) => {
             timeSlot: timeSlot.trim(),
             status: req.user.role === "owner" ? "approved" : "requested"
         });
+
+        if (req.user.role === "tenant") {
+            await createNotification({
+                recipient: agreement.owner,
+                sender: req.user._id,
+                type: "property_inspection",
+                title: "New Property Inspection Request",
+                message: `${req.user.name} requested a ${inspectionType.replace("_", " ")} inspection. Purpose: ${purpose.trim()}`,
+                relatedModel: "PropertyInspection",
+                relatedId: inspection._id
+            });
+        } else {
+            await createNotification({
+                recipient: agreement.tenant,
+                sender: req.user._id,
+                type: "property_inspection",
+                title: "Property Inspection Scheduled",
+                message: `Your property owner scheduled a ${inspectionType.replace("_", " ")} inspection for ${new Date(scheduledDate).toLocaleDateString()}. Time: ${timeSlot.trim()}.`,
+                relatedModel: "PropertyInspection",
+                relatedId: inspection._id
+            });
+        }
 
         const populatedInspection = await populateInspection(
             PropertyInspection.findById(inspection._id)
@@ -542,6 +573,56 @@ const updateInspectionStatus = async (req, res) => {
         }
 
         await inspection.save();
+
+        if (isTenant && status === "cancelled") {
+            await createNotification({
+                recipient: inspection.owner,
+                sender: req.user._id,
+                type: "property_inspection",
+                title: "Property Inspection Cancelled",
+                message: `The tenant cancelled the property inspection request for ${inspection.purpose}.`,
+                relatedModel: "PropertyInspection",
+                relatedId: inspection._id
+            });
+        }
+
+        if (isOwner) {
+            const statusMessages = {
+                approved: {
+                    title: "Property Inspection Approved",
+                    message: "Your property inspection request has been approved."
+                },
+                rescheduled: {
+                    title: "Property Inspection Rescheduled",
+                    message: `Your property inspection has been rescheduled to ${inspection.scheduledDate.toLocaleDateString()} at ${inspection.timeSlot}.`
+                },
+                rejected: {
+                    title: "Property Inspection Rejected",
+                    message: "Your property inspection request has been rejected."
+                },
+                completed: {
+                    title: "Property Inspection Completed",
+                    message: "Your property inspection has been marked as completed."
+                }
+            };
+
+            const notificationDetails = statusMessages[status];
+
+            if (notificationDetails) {
+                await createNotification({
+                    recipient: inspection.tenant,
+                    sender: req.user._id,
+                    type: "property_inspection",
+                    title: notificationDetails.title,
+                    message: notificationDetails.message +
+                        (inspection.ownerNotes
+                            ? ` Owner notes: ${inspection.ownerNotes}`
+                            : ""),
+                    relatedModel: "PropertyInspection",
+                    relatedId: inspection._id
+                });
+            }
+        }
 
         const updatedInspection = await populateInspection(
             PropertyInspection.findById(inspection._id)
