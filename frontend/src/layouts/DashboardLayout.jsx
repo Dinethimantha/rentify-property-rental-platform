@@ -9,17 +9,10 @@ function DashboardLayout({
   title = "Dashboard",
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [activePage, setActivePage] = useState(title);
-
-  const handleNavigate = (page) => {
-    setActivePage(page);
-  };
 
   return (
     <div className="min-h-screen bg-[#F8F5F1] text-[#29262B]">
       <Sidebar
-        activePage={activePage}
-        onNavigate={handleNavigate}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
       />
