@@ -1,4 +1,5 @@
 
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   House,
   LayoutDashboard,
@@ -15,22 +16,25 @@ import {
 } from "lucide-react";
 
 const navigation = [
-  { label: "Dashboard", icon: LayoutDashboard },
-  { label: "Properties", icon: Building2 },
-  { label: "Applications", icon: FileText },
-  { label: "Agreements", icon: FileCheck },
-  { label: "Rent Payments", icon: CreditCard },
-  { label: "Maintenance", icon: Wrench },
-  { label: "Inspections", icon: ClipboardCheck },
-  { label: "Notifications", icon: Bell },
+  { label: "Dashboard", icon: LayoutDashboard, path: "/admin/dashboard" },
+  { label: "Properties", icon: Building2, path: "/admin/properties" },
+  { label: "Applications", icon: FileText, path: "/admin/applications" },
+  { label: "Agreements", icon: FileCheck, path: "/admin/agreements" },
+  { label: "Rent Payments", icon: CreditCard, path: "/admin/rent-payments" },
+  { label: "Maintenance", icon: Wrench, path: "/admin/maintenance" },
+  { label: "Inspections", icon: ClipboardCheck, path: "/admin/inspections" },
+  { label: "Notifications", icon: Bell, path: "/admin/notifications" },
 ];
 
-function Sidebar({
-  activePage,
-  onNavigate,
-  isOpen,
-  onClose,
-}) {
+function Sidebar({ isOpen, onClose }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const handleNavigate = (path) => {
+    navigate(path);
+    onClose();
+  };
+
   return (
     <>
       {isOpen && (
@@ -82,16 +86,13 @@ function Sidebar({
         <nav className="flex-1 space-y-1 overflow-y-auto px-4">
           {navigation.map((item) => {
             const Icon = item.icon;
-            const active = activePage === item.label;
+            const active = location.pathname === item.path;
 
             return (
               <button
                 key={item.label}
                 type="button"
-                onClick={() => {
-                  onNavigate(item.label);
-                  onClose();
-                }}
+                onClick={() => handleNavigate(item.path)}
                 className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
                   active
                     ? "bg-[#C66B50] text-white shadow-lg shadow-black/10"
@@ -114,7 +115,6 @@ function Sidebar({
         <div className="space-y-1 border-t border-white/10 px-4 py-4">
           <button
             type="button"
-            onClick={() => onNavigate("Settings")}
             className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-[#E4D9E0] transition hover:bg-white/10"
           >
             <Settings size={19} />
@@ -123,7 +123,6 @@ function Sidebar({
 
           <button
             type="button"
-            onClick={() => onNavigate("Sign Out")}
             className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-[#E4D9E0] transition hover:bg-white/10"
           >
             <LogOut size={19} />
@@ -139,7 +138,6 @@ function Sidebar({
             </p>
             <button
               type="button"
-              onClick={() => onNavigate("Support")}
               className="mt-3 text-xs font-semibold text-[#E8B18D] hover:text-white"
             >
               Contact Support
