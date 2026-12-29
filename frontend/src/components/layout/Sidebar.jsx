@@ -35,6 +35,13 @@ function Sidebar({ isOpen, onClose }) {
     onClose();
   };
 
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    navigate("/login", { replace: true });
+    onClose();
+  };
+
   return (
     <>
       {isOpen && (
@@ -47,21 +54,22 @@ function Sidebar({ isOpen, onClose }) {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[270px] flex-col bg-[#482D3F] text-white transition-transform duration-300 ${
+        className={`fixed inset-y-0 left-0 z-50 flex h-screen w-[270px] flex-col overflow-hidden bg-[#482D3F] text-white transition-transform duration-300 ${
           isOpen ? "translate-x-0" : "-translate-x-full"
         } lg:translate-x-0`}
       >
-        <div className="flex h-[82px] items-center justify-between border-b border-white/10 px-6">
+        {/* Logo */}
+        <div className="flex h-[70px] shrink-0 items-center justify-between border-b border-white/10 px-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#C66B50]">
-              <House size={25} strokeWidth={2.2} />
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C66B50]">
+              <House size={23} strokeWidth={2.2} />
             </div>
 
             <div>
               <h1 className="text-xl font-bold tracking-[2px]">
                 RENTIFY
               </h1>
-              <p className="text-[10px] tracking-[1.5px] text-[#DCCBCF]">
+              <p className="text-[9px] tracking-[1.5px] text-[#DCCBCF]">
                 YOUR HOME, YOUR STORY
               </p>
             </div>
@@ -73,17 +81,19 @@ function Sidebar({ isOpen, onClose }) {
             aria-label="Close sidebar"
             className="rounded-lg p-2 text-white/70 hover:bg-white/10 lg:hidden"
           >
-            <X size={20} />
+            <X size={19} />
           </button>
         </div>
 
-        <div className="px-5 pb-3 pt-7">
+        {/* Navigation Heading */}
+        <div className="shrink-0 px-5 pb-2 pt-5">
           <p className="px-3 text-[10px] font-semibold uppercase tracking-[2px] text-[#BDAAB6]">
             Main Menu
           </p>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-4">
+        {/* Navigation */}
+        <nav className="flex-1 space-y-1 overflow-hidden px-4">
           {navigation.map((item) => {
             const Icon = item.icon;
             const active = location.pathname === item.path;
@@ -93,13 +103,13 @@ function Sidebar({ isOpen, onClose }) {
                 key={item.label}
                 type="button"
                 onClick={() => handleNavigate(item.path)}
-                className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
+                className={`flex h-[39px] w-full items-center gap-3 rounded-xl px-4 text-left text-[13px] font-medium transition ${
                   active
                     ? "bg-[#C66B50] text-white shadow-lg shadow-black/10"
                     : "text-[#E4D9E0] hover:bg-white/10 hover:text-white"
                 }`}
               >
-                <Icon size={19} />
+                <Icon size={18} strokeWidth={1.9} />
                 <span>{item.label}</span>
 
                 {item.label === "Notifications" && (
@@ -112,33 +122,38 @@ function Sidebar({ isOpen, onClose }) {
           })}
         </nav>
 
-        <div className="space-y-1 border-t border-white/10 px-4 py-4">
+        {/* Bottom Actions */}
+        <div className="shrink-0 border-t border-white/10 px-4 py-3">
           <button
             type="button"
-            className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-[#E4D9E0] transition hover:bg-white/10"
+            className="flex h-[38px] w-full items-center gap-3 rounded-xl px-4 text-[13px] text-[#E4D9E0] transition hover:bg-white/10 hover:text-white"
           >
-            <Settings size={19} />
+            <Settings size={18} />
             Settings
           </button>
 
           <button
             type="button"
-            className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-[#E4D9E0] transition hover:bg-white/10"
+            onClick={handleLogout}
+            className="flex h-[38px] w-full items-center gap-3 rounded-xl px-4 text-[13px] text-[#E4D9E0] transition hover:bg-white/10 hover:text-white"
           >
-            <LogOut size={19} />
+            <LogOut size={18} />
             Sign Out
           </button>
 
-          <div className="mt-4 rounded-xl bg-white/10 p-3">
+          {/* Support */}
+          <div className="mt-2 rounded-xl bg-white/10 px-3 py-2.5">
             <p className="text-xs font-semibold">
               Need assistance?
             </p>
-            <p className="mt-1 text-[11px] leading-5 text-[#DCCBCF]">
+
+            <p className="mt-1 text-[10px] leading-4 text-[#DCCBCF]">
               Our support team is here to help you.
             </p>
+
             <button
               type="button"
-              className="mt-3 text-xs font-semibold text-[#E8B18D] hover:text-white"
+              className="mt-1.5 text-[11px] font-semibold text-[#E8B18D] transition hover:text-white"
             >
               Contact Support
             </button>
