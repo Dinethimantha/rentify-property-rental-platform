@@ -1,4 +1,5 @@
 
+import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   Search,
@@ -6,8 +7,69 @@ import {
   ChevronDown,
   Menu,
 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+
+import api from "../../services/api";
 
 function Header({ title, onMenuClick }) {
+  const navigate = useNavigate();
+
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [user, setUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("user")) || null;
+    } catch {
+      return null;
+    }
+  });
+
+  const fetchUnreadCount = useCallback(async () => {
+    try {
+      const response = await api.get("/notifications/unread-count");
+
+      setUnreadCount(response.data.unreadCount || 0);
+    } catch (error) {
+      console.error("Failed to load unread notification count:", error);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchUnreadCount();
+
+    const fetchUser = async () => {
+      try {
+        const response = await api.get("/auth/me");
+
+        if (response.data.user) {
+          setUser(response.data.user);
+          localStorage.setItem(
+            "user",
+            JSON.stringify(response.data.user)
+          );
+        }
+      } catch (error) {
+        console.error("Failed to load admin profile:", error);
+      }
+    };
+
+    fetchUser();
+
+    const interval = setInterval(fetchUnreadCount, 30000);
+
+    return () => clearInterval(interval);
+  }, [fetchUnreadCount]);
+
+  const displayName = user?.name || "Admin User";
+
+  const displayRole =
+    user?.role === "admin"
+      ? "Administrator"
+      : user?.role || "Administrator";
+
+  const handleNotificationsClick = () => {
+    navigate("/admin/notifications");
+  };
+
   return (
     <header className="sticky top-0 z-30 flex h-[82px] items-center justify-between border-b border-[#EAE2DC] bg-white/95 px-4 backdrop-blur-md sm:px-7 lg:px-9">
       <div className="flex items-center gap-3">
@@ -42,11 +104,18 @@ function Header({ title, onMenuClick }) {
 
         <button
           type="button"
-          aria-label="Notifications"
+          onClick={handleNotificationsClick}
+          aria-label={`Notifications${unreadCount > 0 ? `, ${unreadCount} unread` : ""}`}
+          title="View notifications"
           className="relative rounded-xl p-2.5 text-[#685563] transition hover:bg-[#F5EFE6]"
         >
           <Bell size={21} />
-          <span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-white bg-[#C66B50]" />
+
+          {unreadCount > 0 && (
+            <span className="absolute -right-1 -top-1 flex h-[19px] min-w-[19px] items-center justify-center rounded-full border-2 border-white bg-[#C66B50] px-1 text-[9px] font-bold text-white">
+              {unreadCount > 99 ? "99+" : unreadCount}
+            </span>
+          )}
         </button>
 
         <div className="hidden h-8 w-px bg-[#EAE2DC] sm:block" />
@@ -60,11 +129,11 @@ function Header({ title, onMenuClick }) {
           </div>
 
           <div className="hidden text-left sm:block">
-            <p className="text-xs font-bold text-[#482D3F]">
-              Admin User
+            <p className="max-w-[130px] truncate text-xs font-bold text-[#482D3F]">
+              {displayName}
             </p>
-            <p className="text-[10px] text-[#968B8D]">
-              Administrator
+            <p className="text-[10px] capitalize text-[#968B8D]">
+              {displayRole}
             </p>
           </div>
 
