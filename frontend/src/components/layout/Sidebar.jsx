@@ -42,6 +42,8 @@ function Sidebar({ isOpen, onClose }) {
     onClose();
   };
 
+  const settingsActive = location.pathname === "/admin/settings";
+
   return (
     <>
       {isOpen && (
@@ -58,7 +60,6 @@ function Sidebar({ isOpen, onClose }) {
           isOpen ? "translate-x-0" : "-translate-x-full"
         } lg:translate-x-0`}
       >
-        {/* Logo */}
         <div className="flex h-[70px] shrink-0 items-center justify-between border-b border-white/10 px-5">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C66B50]">
@@ -85,14 +86,12 @@ function Sidebar({ isOpen, onClose }) {
           </button>
         </div>
 
-        {/* Navigation Heading */}
         <div className="shrink-0 px-5 pb-2 pt-5">
           <p className="px-3 text-[10px] font-semibold uppercase tracking-[2px] text-[#BDAAB6]">
             Main Menu
           </p>
         </div>
 
-        {/* Navigation */}
         <nav className="flex-1 space-y-1 overflow-hidden px-4">
           {navigation.map((item) => {
             const Icon = item.icon;
@@ -122,11 +121,15 @@ function Sidebar({ isOpen, onClose }) {
           })}
         </nav>
 
-        {/* Bottom Actions */}
         <div className="shrink-0 border-t border-white/10 px-4 py-3">
           <button
             type="button"
-            className="flex h-[38px] w-full items-center gap-3 rounded-xl px-4 text-[13px] text-[#E4D9E0] transition hover:bg-white/10 hover:text-white"
+            onClick={() => handleNavigate("/admin/settings")}
+            className={`flex h-[38px] w-full items-center gap-3 rounded-xl px-4 text-[13px] transition ${
+              settingsActive
+                ? "bg-[#C66B50] text-white"
+                : "text-[#E4D9E0] hover:bg-white/10 hover:text-white"
+            }`}
           >
             <Settings size={18} />
             Settings
@@ -141,7 +144,6 @@ function Sidebar({ isOpen, onClose }) {
             Sign Out
           </button>
 
-          {/* Support */}
           <div className="mt-2 rounded-xl bg-white/10 px-3 py-2.5">
             <p className="text-xs font-semibold">
               Need assistance?
