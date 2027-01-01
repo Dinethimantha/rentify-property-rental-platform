@@ -99,10 +99,19 @@ rentPaymentSchema.index({
     status: 1
 });
 
-rentPaymentSchema.index({
-    rentalAgreement: 1,
-    billingPeriodStart: 1,
-    billingPeriodEnd: 1
-});
+// Prevent duplicate billing periods for the same agreement.
+rentPaymentSchema.index(
+    {
+        rentalAgreement: 1,
+        billingPeriodStart: 1,
+        billingPeriodEnd: 1
+    },
+    {
+        unique: true
+    }
+);
 
-module.exports = mongoose.model("RentPayment", rentPaymentSchema);
+module.exports = mongoose.model(
+    "RentPayment",
+    rentPaymentSchema
+);
