@@ -5,47 +5,103 @@ const RentPayment = require("../models/RentPayment");
 const RentalAgreement = require("../models/RentalAgreement");
 const Notification = require("../models/Notification");
 
-// Safely create notification
+const ALLOWED_STATUSES = [
+    "pending",
+    "submitted",
+    "paid",
+    "rejected",
+    "overdue"
+];
+
 const createNotification = async (data) => {
     try {
         await Notification.create(data);
     } catch (error) {
-        console.error("Notification Creation Error:", error);
+        console.error("Notification Creation Error:", error.message);
     }
 };
 
+const isValidDate = (value) => {
+    if (
+        typeof value !== "string" ||
+        !value.trim()
+    ) {
+        return false;
+    }
+
+    return !Number.isNaN(new Date(value).getTime());
+};
+
+const parsePagination = (page, limit) => {
+    const parsedPage = Number(page);
+    const parsedLimit = Number(limit);
+
+    if (
+        !Number.isInteger(parsedPage) ||
+        parsedPage < 1 ||
+        parsedPage > 1000000
+    ) {
+        return null;
+    }
+
+    if (
+        !Number.isInteger(parsedLimit) ||
+        parsedLimit < 1 ||
+        parsedLimit > 50
+    ) {
+        return null;
+    }
+
+    return {
+        page: parsedPage,
+        limit: parsedLimit
+    };
+};
+
+// Create rent payment record
 const createRentPayment = async (req, res) => {
     try {
-        const { agreementId, billingPeriodStart, billingPeriodEnd, dueDate } = req.body;
+        const {
+            agreementId,
+            billingPeriodStart,
+            billingPeriodEnd,
+            dueDate
+        } = req.body || {};
 
-        if (!agreementId || !billingPeriodStart || !billingPeriodEnd || !dueDate) {
+        if (
+            typeof agreementId !== "string" ||
+            !agreementId.trim() ||
+            !billingPeriodStart ||
+            !billingPeriodEnd ||
+            !dueDate
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Agreement ID, billing period start, billing period end and due date are required"
             });
         }
 
-        if (!mongoose.Types.ObjectId.isValid(agreementId)) {
+        if (!mongoose.isValidObjectId(agreementId)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid rental agreement ID"
             });
         }
 
-        const startDate = new Date(billingPeriodStart);
-        const endDate = new Date(billingPeriodEnd);
-        const paymentDueDate = new Date(dueDate);
-
         if (
-            Number.isNaN(startDate.getTime()) ||
-            Number.isNaN(endDate.getTime()) ||
-            Number.isNaN(paymentDueDate.getTime())
+            !isValidDate(billingPeriodStart) ||
+            !isValidDate(billingPeriodEnd) ||
+            !isValidDate(dueDate)
         ) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide valid dates"
             });
         }
+
+        const startDate = new Date(billingPeriodStart);
+        const endDate = new Date(billingPeriodEnd);
+        const paymentDueDate = new Date(dueDate);
 
         if (endDate <= startDate) {
             return res.status(400).json({
@@ -58,9 +114,9 @@ const createRentPayment = async (req, res) => {
             _id: agreementId,
             owner: req.user._id,
             status: "accepted"
-        }).populate("property");
+        }).populate("property", "title");
 
-        if (!agreement) {
+        if (!agreement || !agreement.property) {
             return res.status(404).json({
                 success: false,
                 message: "Accepted rental agreement not found"
@@ -77,10 +133,11 @@ const createRentPayment = async (req, res) => {
             });
         }
 
+        // Prevent overlapping billing periods for the same agreement.
         const existingPayment = await RentPayment.findOne({
             rentalAgreement: agreement._id,
-            billingPeriodStart: startDate,
-            billingPeriodEnd: endDate
+            billingPeriodStart: { $lt: endDate },
+            billingPeriodEnd: { $gt: startDate }
         });
 
         if (existingPayment) {
@@ -90,6 +147,7 @@ const createRentPayment = async (req, res) => {
             });
         }
 
+        // Amount and user details are taken from trusted database records.
         const payment = await RentPayment.create({
             rentalAgreement: agreement._id,
             property: agreement.property._id,
@@ -111,35 +169,67 @@ const createRentPayment = async (req, res) => {
             relatedId: payment._id
         });
 
-        const populatedPayment = await RentPayment.findById(payment._id)
+        const populatedPayment = await RentPayment.findById(
+            payment._id
+        )
             .populate("property", "title address")
             .populate("owner", "name email phone")
             .populate("tenant", "name email phone")
-            .populate("rentalAgreement", "rentAmount rentFrequency startDate endDate");
+            .populate(
+                "rentalAgreement",
+                "rentAmount rentFrequency startDate endDate"
+            );
 
         return res.status(201).json({
             success: true,
             message: "Rent payment record created successfully",
             payment: populatedPayment
         });
+
     } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({
+                success: false,
+                message: "A rent payment record already exists for this billing period"
+            });
+        }
+
         console.error("Create Rent Payment Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to create rent payment record",
-            error: error.message
+            message: "Failed to create rent payment record"
         });
     }
 };
 
+// Get rent payments created by owner
 const getOwnerRentPayments = async (req, res) => {
     try {
         const {
             status,
-            page = 1,
-            limit = 10
+            page = "1",
+            limit = "10"
         } = req.query;
+
+        if (
+            status &&
+            !ALLOWED_STATUSES.includes(status)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid payment status"
+            });
+        }
+
+        const pagination = parsePagination(page, limit);
+
+        if (!pagination) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination values"
+            });
+        }
 
         const filter = {
             owner: req.user._id
@@ -149,16 +239,16 @@ const getOwnerRentPayments = async (req, res) => {
             filter.status = status;
         }
 
-        const currentPage = Math.max(1, Number(page) || 1);
-        const perPage = Math.min(100, Math.max(1, Number(limit) || 10));
+        const skip =
+            (pagination.page - 1) * pagination.limit;
 
         const [payments, totalPayments] = await Promise.all([
             RentPayment.find(filter)
                 .populate("property", "title address")
                 .populate("tenant", "name email phone")
                 .sort({ dueDate: 1 })
-                .skip((currentPage - 1) * perPage)
-                .limit(perPage),
+                .skip(skip)
+                .limit(pagination.limit),
 
             RentPayment.countDocuments(filter)
         ]);
@@ -167,28 +257,50 @@ const getOwnerRentPayments = async (req, res) => {
             success: true,
             count: payments.length,
             totalPayments,
-            currentPage,
-            totalPages: Math.ceil(totalPayments / perPage),
+            currentPage: pagination.page,
+            totalPages: Math.ceil(
+                totalPayments / pagination.limit
+            ),
             payments
         });
+
     } catch (error) {
         console.error("Get Owner Rent Payments Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve rent payments",
-            error: error.message
+            message: "Failed to retrieve rent payments"
         });
     }
 };
 
+// Get rent payments received by tenant
 const getTenantRentPayments = async (req, res) => {
     try {
         const {
             status,
-            page = 1,
-            limit = 10
+            page = "1",
+            limit = "10"
         } = req.query;
+
+        if (
+            status &&
+            !ALLOWED_STATUSES.includes(status)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid payment status"
+            });
+        }
+
+        const pagination = parsePagination(page, limit);
+
+        if (!pagination) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination values"
+            });
+        }
 
         const filter = {
             tenant: req.user._id
@@ -198,16 +310,16 @@ const getTenantRentPayments = async (req, res) => {
             filter.status = status;
         }
 
-        const currentPage = Math.max(1, Number(page) || 1);
-        const perPage = Math.min(100, Math.max(1, Number(limit) || 10));
+        const skip =
+            (pagination.page - 1) * pagination.limit;
 
         const [payments, totalPayments] = await Promise.all([
             RentPayment.find(filter)
                 .populate("property", "title address")
                 .populate("owner", "name email phone")
                 .sort({ dueDate: 1 })
-                .skip((currentPage - 1) * perPage)
-                .limit(perPage),
+                .skip(skip)
+                .limit(pagination.limit),
 
             RentPayment.countDocuments(filter)
         ]);
@@ -216,33 +328,43 @@ const getTenantRentPayments = async (req, res) => {
             success: true,
             count: payments.length,
             totalPayments,
-            currentPage,
-            totalPages: Math.ceil(totalPayments / perPage),
+            currentPage: pagination.page,
+            totalPages: Math.ceil(
+                totalPayments / pagination.limit
+            ),
             payments
         });
+
     } catch (error) {
         console.error("Get Tenant Rent Payments Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve rent payments",
-            error: error.message
+            message: "Failed to retrieve rent payments"
         });
     }
 };
 
+// Get a single rent payment
 const getRentPaymentById = async (req, res) => {
     try {
         const { id } = req.params;
 
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid rent payment ID"
             });
         }
 
-        const payment = await RentPayment.findById(id)
+        // Only the relevant owner or tenant can access this payment.
+        const payment = await RentPayment.findOne({
+            _id: id,
+            $or: [
+                { owner: req.user._id },
+                { tenant: req.user._id }
+            ]
+        })
             .populate("rentalAgreement")
             .populate("property")
             .populate("owner", "name email phone")
@@ -255,47 +377,41 @@ const getRentPaymentById = async (req, res) => {
             });
         }
 
-        const isOwner = payment.owner._id.toString() === req.user._id.toString();
-        const isTenant = payment.tenant._id.toString() === req.user._id.toString();
-
-        if (!isOwner && !isTenant) {
-            return res.status(403).json({
-                success: false,
-                message: "You are not authorized to view this payment"
-            });
-        }
-
         return res.status(200).json({
             success: true,
             payment
         });
+
     } catch (error) {
         console.error("Get Rent Payment Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve rent payment",
-            error: error.message
+            message: "Failed to retrieve rent payment"
         });
     }
 };
 
+// Tenant submits payment details
 const submitRentPayment = async (req, res) => {
     try {
         const { id } = req.params;
+
         const {
             paymentMethod,
-            transactionReference
-        } = req.body;
+            transactionReference = ""
+        } = req.body || {};
 
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid rent payment ID"
             });
         }
 
-        if (!["bank_transfer", "cash", "online"].includes(paymentMethod)) {
+        if (
+            !["bank_transfer", "cash", "online"].includes(paymentMethod)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Please provide a valid payment method"
@@ -303,8 +419,18 @@ const submitRentPayment = async (req, res) => {
         }
 
         if (
+            typeof transactionReference !== "string" ||
+            transactionReference.trim().length > 100
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Transaction reference cannot exceed 100 characters"
+            });
+        }
+
+        if (
             paymentMethod === "bank_transfer" &&
-            (!transactionReference || !transactionReference.trim())
+            !transactionReference.trim()
         ) {
             return res.status(400).json({
                 success: false,
@@ -312,24 +438,44 @@ const submitRentPayment = async (req, res) => {
             });
         }
 
-        const payment = await RentPayment.findOne({
-            _id: id,
-            tenant: req.user._id,
-            status: "pending"
-        });
+        // Atomic update prevents simultaneous submissions.
+        const payment = await RentPayment.findOneAndUpdate(
+            {
+                _id: id,
+                tenant: req.user._id,
+                status: "pending"
+            },
+            {
+                $set: {
+                    paymentMethod,
+                    transactionReference: transactionReference.trim(),
+                    status: "submitted"
+                }
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
 
         if (!payment) {
-            return res.status(404).json({
+            const existingPayment = await RentPayment.findOne({
+                _id: id,
+                tenant: req.user._id
+            }).select("status");
+
+            if (!existingPayment) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Rent payment not found"
+                });
+            }
+
+            return res.status(400).json({
                 success: false,
-                message: "Pending rent payment not found"
+                message: "Only pending rent payments can be submitted"
             });
         }
-
-        payment.paymentMethod = paymentMethod;
-        payment.transactionReference = transactionReference?.trim() || "";
-        payment.status = "submitted";
-
-        await payment.save();
 
         await createNotification({
             recipient: payment.owner,
@@ -346,61 +492,103 @@ const submitRentPayment = async (req, res) => {
             message: "Rent payment submitted successfully. Awaiting owner verification.",
             payment
         });
+
     } catch (error) {
         console.error("Submit Rent Payment Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to submit rent payment",
-            error: error.message
+            message: "Failed to submit rent payment"
         });
     }
 };
 
+// Owner verifies or rejects submitted payment
 const reviewRentPayment = async (req, res) => {
     try {
         const { id } = req.params;
+
         const {
             status,
-            ownerResponse
-        } = req.body;
+            ownerResponse = ""
+        } = req.body || {};
 
-        if (!mongoose.Types.ObjectId.isValid(id)) {
+        if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid rent payment ID"
             });
         }
 
-        if (!["paid", "rejected"].includes(status)) {
+        if (
+            status !== "paid" &&
+            status !== "rejected"
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Status must be paid or rejected"
             });
         }
 
-        const payment = await RentPayment.findOne({
-            _id: id,
-            owner: req.user._id,
-            status: "submitted"
-        });
-
-        if (!payment) {
-            return res.status(404).json({
+        if (
+            typeof ownerResponse !== "string" ||
+            ownerResponse.trim().length > 1000
+        ) {
+            return res.status(400).json({
                 success: false,
-                message: "Submitted rent payment not found"
+                message: "Owner response cannot exceed 1000 characters"
             });
         }
 
-        payment.status = status;
-        payment.ownerResponse = ownerResponse?.trim() || "";
+        const now = new Date();
+
+        const updateData = {
+            status,
+            ownerResponse: ownerResponse.trim()
+        };
 
         if (status === "paid") {
-            payment.paymentDate = new Date();
-            payment.verifiedAt = new Date();
+            updateData.paymentDate = now;
+            updateData.verifiedAt = now;
+        } else {
+            updateData.paymentDate = null;
+            updateData.verifiedAt = null;
         }
 
-        await payment.save();
+        // Atomic update prevents multiple reviews of the same submission.
+        const payment = await RentPayment.findOneAndUpdate(
+            {
+                _id: id,
+                owner: req.user._id,
+                status: "submitted"
+            },
+            {
+                $set: updateData
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
+
+        if (!payment) {
+            const existingPayment = await RentPayment.findOne({
+                _id: id,
+                owner: req.user._id
+            }).select("status");
+
+            if (!existingPayment) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Rent payment not found"
+                });
+            }
+
+            return res.status(400).json({
+                success: false,
+                message: "Only submitted rent payments can be reviewed"
+            });
+        }
 
         await createNotification({
             recipient: payment.tenant,
@@ -423,13 +611,13 @@ const reviewRentPayment = async (req, res) => {
                 : "Rent payment rejected successfully",
             payment
         });
+
     } catch (error) {
         console.error("Review Rent Payment Error:", error);
 
         return res.status(500).json({
             success: false,
-            message: "Failed to review rent payment",
-            error: error.message
+            message: "Failed to review rent payment"
         });
     }
 };
