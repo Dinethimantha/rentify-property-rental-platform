@@ -2,7 +2,6 @@
 const mongoose = require("mongoose");
 const User = require("../models/User");
 
-// Get logged-in user's profile
 const getMyProfile = async (req, res) => {
     try {
         return res.status(200).json({
@@ -30,7 +29,6 @@ const getMyProfile = async (req, res) => {
     }
 };
 
-// Update logged-in user's profile
 const updateMyProfile = async (req, res) => {
     try {
         const { name, email, phone } = req.body;
@@ -72,10 +70,12 @@ const updateMyProfile = async (req, res) => {
             }
 
             const normalizedEmail = email.trim().toLowerCase();
-
             const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-            if (!emailRegex.test(normalizedEmail)) {
+            if (
+                normalizedEmail.length > 254 ||
+                !emailRegex.test(normalizedEmail)
+            ) {
                 return res.status(400).json({
                     success: false,
                     message: "Please provide a valid email address."
@@ -101,7 +101,10 @@ const updateMyProfile = async (req, res) => {
         }
 
         if (phone !== undefined) {
-            if (typeof phone !== "string" || phone.trim().length > 20) {
+            if (
+                typeof phone !== "string" ||
+                phone.trim().length > 20
+            ) {
                 return res.status(400).json({
                     success: false,
                     message: "Phone number must not exceed 20 characters."
@@ -159,7 +162,6 @@ const updateMyProfile = async (req, res) => {
     }
 };
 
-// Change logged-in user's password
 const changeMyPassword = async (req, res) => {
     try {
         const {
@@ -186,10 +188,15 @@ const changeMyPassword = async (req, res) => {
             });
         }
 
-        if (newPassword.length < 8) {
+        if (
+            currentPassword.length > 128 ||
+            newPassword.length < 8 ||
+            newPassword.length > 128 ||
+            confirmPassword.length > 128
+        ) {
             return res.status(400).json({
                 success: false,
-                message: "New password must contain at least 8 characters."
+                message: "Passwords must contain between 8 and 128 characters."
             });
         }
 
