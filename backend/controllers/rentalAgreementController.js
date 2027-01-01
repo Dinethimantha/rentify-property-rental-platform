@@ -1,17 +1,56 @@
 
 const mongoose = require("mongoose");
+
 const RentalAgreement = require("../models/RentalAgreement");
 const RentalApplication = require("../models/RentalApplication");
 const Property = require("../models/Property");
 const Notification = require("../models/Notification");
 
-// Safely create notification
 const createNotification = async (data) => {
     try {
         await Notification.create(data);
     } catch (error) {
-        console.error("Notification Creation Error:", error);
+        console.error("Notification Creation Error:", error.message);
     }
+};
+
+const isValidDate = (value) => {
+    if (
+        typeof value !== "string" ||
+        !value.trim()
+    ) {
+        return false;
+    }
+
+    const date = new Date(value);
+
+    return !Number.isNaN(date.getTime());
+};
+
+const parsePagination = (page, limit) => {
+    const parsedPage = Number(page);
+    const parsedLimit = Number(limit);
+
+    if (
+        !Number.isInteger(parsedPage) ||
+        parsedPage < 1 ||
+        parsedPage > 1000000
+    ) {
+        return null;
+    }
+
+    if (
+        !Number.isInteger(parsedLimit) ||
+        parsedLimit < 1 ||
+        parsedLimit > 50
+    ) {
+        return null;
+    }
+
+    return {
+        page: parsedPage,
+        limit: parsedLimit
+    };
 };
 
 // Create rental agreement
@@ -22,9 +61,16 @@ const createRentalAgreement = async (req, res) => {
             startDate,
             endDate,
             terms
-        } = req.body;
+        } = req.body || {};
 
-        if (!applicationId || !startDate || !endDate || !terms?.trim()) {
+        if (
+            typeof applicationId !== "string" ||
+            !applicationId.trim() ||
+            !startDate ||
+            !endDate ||
+            typeof terms !== "string" ||
+            !terms.trim()
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Application, start date, end date and agreement terms are required"
@@ -38,12 +84,16 @@ const createRentalAgreement = async (req, res) => {
             });
         }
 
-        const parsedStartDate = new Date(startDate);
-        const parsedEndDate = new Date(endDate);
+        if (terms.trim().length > 5000) {
+            return res.status(400).json({
+                success: false,
+                message: "Agreement terms cannot exceed 5000 characters"
+            });
+        }
 
         if (
-            Number.isNaN(parsedStartDate.getTime()) ||
-            Number.isNaN(parsedEndDate.getTime())
+            !isValidDate(startDate) ||
+            !isValidDate(endDate)
         ) {
             return res.status(400).json({
                 success: false,
@@ -51,17 +101,13 @@ const createRentalAgreement = async (req, res) => {
             });
         }
 
+        const parsedStartDate = new Date(startDate);
+        const parsedEndDate = new Date(endDate);
+
         if (parsedEndDate <= parsedStartDate) {
             return res.status(400).json({
                 success: false,
                 message: "Agreement end date must be after start date"
-            });
-        }
-
-        if (terms.trim().length > 5000) {
-            return res.status(400).json({
-                success: false,
-                message: "Agreement terms cannot exceed 5000 characters"
             });
         }
 
@@ -115,7 +161,6 @@ const createRentalAgreement = async (req, res) => {
             terms: terms.trim()
         });
 
-        // Notify tenant about the new agreement
         await createNotification({
             recipient: application.tenant,
             sender: req.user._id,
@@ -126,8 +171,13 @@ const createRentalAgreement = async (req, res) => {
             relatedId: agreement._id
         });
 
-        const populatedAgreement = await RentalAgreement.findById(agreement._id)
-            .populate("property", "title propertyType rentAmount rentFrequency securityDeposit address")
+        const populatedAgreement = await RentalAgreement.findById(
+            agreement._id
+        )
+            .populate(
+                "property",
+                "title propertyType rentAmount rentFrequency securityDeposit address"
+            )
             .populate("owner", "name email phone")
             .populate("tenant", "name email phone");
 
@@ -157,7 +207,11 @@ const createRentalAgreement = async (req, res) => {
 // Get agreements created by owner
 const getOwnerRentalAgreements = async (req, res) => {
     try {
-        const { status, page = 1, limit = 10 } = req.query;
+        const {
+            status,
+            page = "1",
+            limit = "10"
+        } = req.query;
 
         const allowedStatuses = [
             "pending_tenant",
@@ -167,15 +221,24 @@ const getOwnerRentalAgreements = async (req, res) => {
             "expired"
         ];
 
-        if (status && !allowedStatuses.includes(status)) {
+        if (
+            status &&
+            !allowedStatuses.includes(status)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid agreement status"
             });
         }
 
-        const currentPage = Math.max(1, parseInt(page, 10) || 1);
-        const pageLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
+        const pagination = parsePagination(page, limit);
+
+        if (!pagination) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination values"
+            });
+        }
 
         const filter = {
             owner: req.user._id
@@ -185,15 +248,19 @@ const getOwnerRentalAgreements = async (req, res) => {
             filter.status = status;
         }
 
-        const skip = (currentPage - 1) * pageLimit;
+        const skip =
+            (pagination.page - 1) * pagination.limit;
 
         const [agreements, totalAgreements] = await Promise.all([
             RentalAgreement.find(filter)
-                .populate("property", "title propertyType rentAmount rentFrequency address")
+                .populate(
+                    "property",
+                    "title propertyType rentAmount rentFrequency address"
+                )
                 .populate("tenant", "name email phone")
                 .sort({ createdAt: -1 })
                 .skip(skip)
-                .limit(pageLimit),
+                .limit(pagination.limit),
 
             RentalAgreement.countDocuments(filter)
         ]);
@@ -202,8 +269,10 @@ const getOwnerRentalAgreements = async (req, res) => {
             success: true,
             count: agreements.length,
             totalAgreements,
-            currentPage,
-            totalPages: Math.ceil(totalAgreements / pageLimit),
+            currentPage: pagination.page,
+            totalPages: Math.ceil(
+                totalAgreements / pagination.limit
+            ),
             agreements
         });
 
@@ -220,7 +289,11 @@ const getOwnerRentalAgreements = async (req, res) => {
 // Get agreements received by tenant
 const getTenantRentalAgreements = async (req, res) => {
     try {
-        const { status, page = 1, limit = 10 } = req.query;
+        const {
+            status,
+            page = "1",
+            limit = "10"
+        } = req.query;
 
         const allowedStatuses = [
             "pending_tenant",
@@ -230,15 +303,24 @@ const getTenantRentalAgreements = async (req, res) => {
             "expired"
         ];
 
-        if (status && !allowedStatuses.includes(status)) {
+        if (
+            status &&
+            !allowedStatuses.includes(status)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Invalid agreement status"
             });
         }
 
-        const currentPage = Math.max(1, parseInt(page, 10) || 1);
-        const pageLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
+        const pagination = parsePagination(page, limit);
+
+        if (!pagination) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination values"
+            });
+        }
 
         const filter = {
             tenant: req.user._id
@@ -248,15 +330,19 @@ const getTenantRentalAgreements = async (req, res) => {
             filter.status = status;
         }
 
-        const skip = (currentPage - 1) * pageLimit;
+        const skip =
+            (pagination.page - 1) * pagination.limit;
 
         const [agreements, totalAgreements] = await Promise.all([
             RentalAgreement.find(filter)
-                .populate("property", "title propertyType rentAmount rentFrequency address")
+                .populate(
+                    "property",
+                    "title propertyType rentAmount rentFrequency address"
+                )
                 .populate("owner", "name email phone")
                 .sort({ createdAt: -1 })
                 .skip(skip)
-                .limit(pageLimit),
+                .limit(pagination.limit),
 
             RentalAgreement.countDocuments(filter)
         ]);
@@ -265,8 +351,10 @@ const getTenantRentalAgreements = async (req, res) => {
             success: true,
             count: agreements.length,
             totalAgreements,
-            currentPage,
-            totalPages: Math.ceil(totalAgreements / pageLimit),
+            currentPage: pagination.page,
+            totalPages: Math.ceil(
+                totalAgreements / pagination.limit
+            ),
             agreements
         });
 
@@ -299,10 +387,16 @@ const getRentalAgreementById = async (req, res) => {
                 { tenant: req.user._id }
             ]
         })
-            .populate("property", "title propertyType rentAmount rentFrequency securityDeposit address images")
+            .populate(
+                "property",
+                "title propertyType rentAmount rentFrequency securityDeposit address images"
+            )
             .populate("owner", "name email phone")
             .populate("tenant", "name email phone")
-            .populate("rentalApplication", "message moveInDate numberOfOccupants");
+            .populate(
+                "rentalApplication",
+                "message moveInDate numberOfOccupants"
+            );
 
         if (!agreement) {
             return res.status(404).json({
@@ -330,7 +424,10 @@ const getRentalAgreementById = async (req, res) => {
 const respondToRentalAgreement = async (req, res) => {
     try {
         const { id } = req.params;
-        const { status, tenantResponse = "" } = req.body;
+        const {
+            status,
+            tenantResponse = ""
+        } = req.body || {};
 
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
@@ -339,7 +436,10 @@ const respondToRentalAgreement = async (req, res) => {
             });
         }
 
-        if (!["accepted", "rejected"].includes(status)) {
+        if (
+            status !== "accepted" &&
+            status !== "rejected"
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Status must be accepted or rejected"
@@ -348,7 +448,7 @@ const respondToRentalAgreement = async (req, res) => {
 
         if (
             typeof tenantResponse !== "string" ||
-            tenantResponse.length > 1000
+            tenantResponse.trim().length > 1000
         ) {
             return res.status(400).json({
                 success: false,
@@ -356,42 +456,60 @@ const respondToRentalAgreement = async (req, res) => {
             });
         }
 
-        const agreement = await RentalAgreement.findOne({
-            _id: id,
-            tenant: req.user._id
-        });
+        const updateData = {
+            status,
+            tenantResponse: tenantResponse.trim()
+        };
 
-        if (!agreement) {
-            return res.status(404).json({
-                success: false,
-                message: "Rental agreement not found"
-            });
+        if (status === "accepted") {
+            updateData.acceptedAt = new Date();
+            updateData.rejectedAt = null;
+        } else {
+            updateData.rejectedAt = new Date();
+            updateData.acceptedAt = null;
         }
 
-        if (agreement.status !== "pending_tenant") {
+        const agreement = await RentalAgreement.findOneAndUpdate(
+            {
+                _id: id,
+                tenant: req.user._id,
+                status: "pending_tenant"
+            },
+            {
+                $set: updateData
+            },
+            {
+                new: true,
+                runValidators: true
+            }
+        );
+
+        if (!agreement) {
+            const existingAgreement = await RentalAgreement.findOne({
+                _id: id,
+                tenant: req.user._id
+            }).select("status");
+
+            if (!existingAgreement) {
+                return res.status(404).json({
+                    success: false,
+                    message: "Rental agreement not found"
+                });
+            }
+
             return res.status(400).json({
                 success: false,
                 message: "Only pending agreements can be accepted or rejected"
             });
         }
 
-        agreement.status = status;
-        agreement.tenantResponse = tenantResponse.trim();
+        const property = await Property.findById(
+            agreement.property
+        ).select("title");
 
-        if (status === "accepted") {
-            agreement.acceptedAt = new Date();
-        } else {
-            agreement.rejectedAt = new Date();
-        }
+        const propertyTitle =
+            property?.title || "the property";
 
-        await agreement.save();
-
-        const property = await Property.findById(agreement.property)
-            .select("title");
-
-        const propertyTitle = property?.title || "the property";
-
-        // Notify owner about tenant's response
         await createNotification({
             recipient: agreement.owner,
             sender: req.user._id,
@@ -406,8 +524,13 @@ const respondToRentalAgreement = async (req, res) => {
             relatedId: agreement._id
         });
 
-        const updatedAgreement = await RentalAgreement.findById(agreement._id)
-            .populate("property", "title propertyType rentAmount rentFrequency address")
+        const updatedAgreement = await RentalAgreement.findById(
+            agreement._id
+        )
+            .populate(
+                "property",
+                "title propertyType rentAmount rentFrequency address"
+            )
             .populate("owner", "name email phone")
             .populate("tenant", "name email phone");
 
