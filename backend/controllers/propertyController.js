@@ -2,23 +2,263 @@
 const mongoose = require("mongoose");
 const Property = require("../models/Property");
 
+const escapeRegex = (value) => {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+};
+
+const validateNumericField = (value, fieldName, minimum = 0) => {
+    const number = Number(value);
+
+    if (
+        value === null ||
+        value === "" ||
+        !Number.isFinite(number) ||
+        number < minimum
+    ) {
+        return `${fieldName} must be a valid number greater than or equal to ${minimum}.`;
+    }
+
+    return null;
+};
+
+const validatePropertyData = (data) => {
+    const {
+        title,
+        description,
+        propertyType,
+        rentAmount,
+        rentFrequency,
+        securityDeposit,
+        bedrooms,
+        bathrooms,
+        area,
+        address,
+        location,
+        amenities,
+        images
+    } = data;
+
+    if (title !== undefined) {
+        if (
+            typeof title !== "string" ||
+            !title.trim() ||
+            title.trim().length > 150
+        ) {
+            return "Title must contain 1 to 150 characters.";
+        }
+    }
+
+    if (description !== undefined) {
+        if (
+            typeof description !== "string" ||
+            !description.trim() ||
+            description.trim().length > 3000
+        ) {
+            return "Description must contain 1 to 3000 characters.";
+        }
+    }
+
+    if (propertyType !== undefined) {
+        const allowedTypes = [
+            "house",
+            "apartment",
+            "room",
+            "annex",
+            "commercial",
+            "land"
+        ];
+
+        if (!allowedTypes.includes(propertyType)) {
+            return "Invalid property type.";
+        }
+    }
+
+    if (rentAmount !== undefined) {
+        const error = validateNumericField(rentAmount, "Rental amount", 1);
+        if (error) return error;
+    }
+
+    if (securityDeposit !== undefined) {
+        const error = validateNumericField(
+            securityDeposit,
+            "Security deposit",
+            0
+        );
+        if (error) return error;
+    }
+
+    if (bedrooms !== undefined) {
+        const error = validateNumericField(bedrooms, "Bedrooms", 0);
+        if (error) return error;
+    }
+
+    if (bathrooms !== undefined) {
+        const error = validateNumericField(bathrooms, "Bathrooms", 0);
+        if (error) return error;
+    }
+
+    if (area !== undefined) {
+        const error = validateNumericField(area, "Area", 0);
+        if (error) return error;
+    }
+
+    if (rentFrequency !== undefined) {
+        const allowedFrequencies = [
+            "daily",
+            "weekly",
+            "monthly",
+            "yearly"
+        ];
+
+        if (!allowedFrequencies.includes(rentFrequency)) {
+            return "Invalid rent frequency.";
+        }
+    }
+
+    if (address !== undefined) {
+        if (
+            !address ||
+            typeof address !== "object" ||
+            Array.isArray(address)
+        ) {
+            return "Address must be a valid object.";
+        }
+
+        const allowedAddressFields = [
+            "street",
+            "city",
+            "district",
+            "province",
+            "country"
+        ];
+
+        if (Object.keys(address).some(
+            (key) => !allowedAddressFields.includes(key)
+        )) {
+            return "Invalid address field.";
+        }
+
+        for (const field of allowedAddressFields) {
+            if (
+                address[field] !== undefined &&
+                (
+                    typeof address[field] !== "string" ||
+                    address[field].trim().length > 150
+                )
+            ) {
+                return `Invalid address ${field}.`;
+            }
+        }
+    }
+
+    if (location !== undefined) {
+        if (
+            !location ||
+            typeof location !== "object" ||
+            Array.isArray(location)
+        ) {
+            return "Location must be a valid object.";
+        }
+
+        if (
+            Object.keys(location).some(
+                (key) => !["latitude", "longitude"].includes(key)
+            )
+        ) {
+            return "Invalid location field.";
+        }
+
+        const { latitude, longitude } = location;
+
+        if (latitude !== undefined && latitude !== null) {
+            const number = Number(latitude);
+
+            if (!Number.isFinite(number) || number < -90 || number > 90) {
+                return "Latitude must be between -90 and 90.";
+            }
+        }
+
+        if (longitude !== undefined && longitude !== null) {
+            const number = Number(longitude);
+
+            if (!Number.isFinite(number) || number < -180 || number > 180) {
+                return "Longitude must be between -180 and 180.";
+            }
+        }
+    }
+
+    if (amenities !== undefined) {
+        if (
+            !Array.isArray(amenities) ||
+            amenities.length > 30 ||
+            amenities.some(
+                (item) =>
+                    typeof item !== "string" ||
+                    !item.trim() ||
+                    item.trim().length > 100
+            )
+        ) {
+            return "Amenities must be an array containing up to 30 valid items.";
+        }
+    }
+
+    if (images !== undefined) {
+        if (
+            !Array.isArray(images) ||
+            images.length > 20 ||
+            images.some(
+                (item) =>
+                    typeof item !== "string" ||
+                    !item.trim() ||
+                    item.trim().length > 2048
+            )
+        ) {
+            return "Images must be an array containing up to 20 valid image references.";
+        }
+    }
+
+    return null;
+};
+
 // Create new property
 const createProperty = async (req, res) => {
     try {
+        const allowedFields = [
+            "title",
+            "description",
+            "propertyType",
+            "rentAmount",
+            "rentFrequency",
+            "securityDeposit",
+            "bedrooms",
+            "bathrooms",
+            "area",
+            "address",
+            "location",
+            "amenities",
+            "images"
+        ];
+
+        if (
+            !req.body ||
+            typeof req.body !== "object" ||
+            Array.isArray(req.body) ||
+            Object.keys(req.body).some(
+                (field) => !allowedFields.includes(field)
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid property fields provided."
+            });
+        }
+
         const {
             title,
             description,
             propertyType,
             rentAmount,
-            rentFrequency,
-            securityDeposit,
-            bedrooms,
-            bathrooms,
-            area,
-            address,
-            location,
-            amenities,
-            images
+            address
         } = req.body;
 
         if (
@@ -32,32 +272,22 @@ const createProperty = async (req, res) => {
         ) {
             return res.status(400).json({
                 success: false,
-                message: "Please provide all required property details"
+                message: "Please provide all required property details."
             });
         }
 
-        if (Number(rentAmount) <= 0 || !Number.isFinite(Number(rentAmount))) {
+        const validationError = validatePropertyData(req.body);
+
+        if (validationError) {
             return res.status(400).json({
                 success: false,
-                message: "Rental amount must be greater than zero"
+                message: validationError
             });
         }
 
         const property = await Property.create({
-            owner: req.user._id,
-            title,
-            description,
-            propertyType,
-            rentAmount,
-            rentFrequency,
-            securityDeposit,
-            bedrooms,
-            bathrooms,
-            area,
-            address,
-            location,
-            amenities,
-            images
+            ...req.body,
+            owner: req.user._id
         });
 
         return res.status(201).json({
@@ -69,16 +299,16 @@ const createProperty = async (req, res) => {
     } catch (error) {
         console.error("Create Property Error:", error);
 
-        if (error.name === "ValidationError") {
+        if (error.name === "ValidationError" || error.name === "CastError") {
             return res.status(400).json({
                 success: false,
-                message: error.message
+                message: "Invalid property details provided."
             });
         }
 
         return res.status(500).json({
             success: false,
-            message: "Failed to create property"
+            message: "Failed to create property."
         });
     }
 };
@@ -101,7 +331,7 @@ const getMyProperties = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve properties"
+            message: "Failed to retrieve properties."
         });
     }
 };
@@ -114,7 +344,7 @@ const getMyPropertyById = async (req, res) => {
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid property ID"
+                message: "Invalid property ID."
             });
         }
 
@@ -126,7 +356,7 @@ const getMyPropertyById = async (req, res) => {
         if (!property) {
             return res.status(404).json({
                 success: false,
-                message: "Property not found"
+                message: "Property not found."
             });
         }
 
@@ -140,7 +370,7 @@ const getMyPropertyById = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve property"
+            message: "Failed to retrieve property."
         });
     }
 };
@@ -153,7 +383,7 @@ const updateProperty = async (req, res) => {
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid property ID"
+                message: "Invalid property ID."
             });
         }
 
@@ -173,6 +403,20 @@ const updateProperty = async (req, res) => {
             "images"
         ];
 
+        if (
+            !req.body ||
+            typeof req.body !== "object" ||
+            Array.isArray(req.body) ||
+            Object.keys(req.body).some(
+                (field) => !allowedFields.includes(field)
+            )
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid property fields provided."
+            });
+        }
+
         const updates = {};
 
         allowedFields.forEach((field) => {
@@ -184,20 +428,16 @@ const updateProperty = async (req, res) => {
         if (Object.keys(updates).length === 0) {
             return res.status(400).json({
                 success: false,
-                message: "No valid property details provided for update"
+                message: "No valid property details provided for update."
             });
         }
 
-        if (
-            updates.rentAmount !== undefined &&
-            (
-                !Number.isFinite(Number(updates.rentAmount)) ||
-                Number(updates.rentAmount) <= 0
-            )
-        ) {
+        const validationError = validatePropertyData(updates);
+
+        if (validationError) {
             return res.status(400).json({
                 success: false,
-                message: "Rental amount must be greater than zero"
+                message: validationError
             });
         }
 
@@ -209,7 +449,7 @@ const updateProperty = async (req, res) => {
         if (!property) {
             return res.status(404).json({
                 success: false,
-                message: "Property not found"
+                message: "Property not found."
             });
         }
 
@@ -229,16 +469,16 @@ const updateProperty = async (req, res) => {
     } catch (error) {
         console.error("Update Property Error:", error);
 
-        if (error.name === "ValidationError") {
+        if (error.name === "ValidationError" || error.name === "CastError") {
             return res.status(400).json({
                 success: false,
-                message: error.message
+                message: "Invalid property details provided."
             });
         }
 
         return res.status(500).json({
             success: false,
-            message: "Failed to update property"
+            message: "Failed to update property."
         });
     }
 };
@@ -251,7 +491,7 @@ const deleteProperty = async (req, res) => {
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid property ID"
+                message: "Invalid property ID."
             });
         }
 
@@ -263,7 +503,7 @@ const deleteProperty = async (req, res) => {
         if (!property) {
             return res.status(404).json({
                 success: false,
-                message: "Property not found"
+                message: "Property not found."
             });
         }
 
@@ -271,7 +511,7 @@ const deleteProperty = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            message: "Property deleted successfully"
+            message: "Property deleted successfully."
         });
 
     } catch (error) {
@@ -279,7 +519,7 @@ const deleteProperty = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to delete property"
+            message: "Failed to delete property."
         });
     }
 };
@@ -300,37 +540,79 @@ const getPublicProperties = async (req, res) => {
             limit = 10
         } = req.query;
 
-        const currentPage = Math.max(1, parseInt(page, 10) || 1);
-        const pageLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
+        const currentPage = Number(page);
+        const pageLimit = Number(limit);
+
+        if (
+            !Number.isInteger(currentPage) ||
+            currentPage < 1 ||
+            currentPage > 1000000 ||
+            !Number.isInteger(pageLimit) ||
+            pageLimit < 1 ||
+            pageLimit > 50
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid pagination values."
+            });
+        }
 
         const filter = {
             status: "available"
         };
 
-        if (search?.trim()) {
-            filter.$or = [
-                { title: { $regex: search.trim(), $options: "i" } },
-                { description: { $regex: search.trim(), $options: "i" } },
-                { "address.city": { $regex: search.trim(), $options: "i" } },
-                { "address.district": { $regex: search.trim(), $options: "i" } }
-            ];
+        if (search !== undefined) {
+            if (typeof search !== "string" || search.length > 100) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Search must not exceed 100 characters."
+                });
+            }
+
+            const safeSearch = escapeRegex(search.trim());
+
+            if (safeSearch) {
+                filter.$or = [
+                    { title: { $regex: safeSearch, $options: "i" } },
+                    { description: { $regex: safeSearch, $options: "i" } },
+                    { "address.city": { $regex: safeSearch, $options: "i" } },
+                    { "address.district": { $regex: safeSearch, $options: "i" } }
+                ];
+            }
         }
 
-        if (city?.trim()) {
+        if (city !== undefined) {
+            if (typeof city !== "string" || city.trim().length > 100) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid city filter."
+                });
+            }
+
             filter["address.city"] = {
-                $regex: `^${city.trim()}$`,
+                $regex: `^${escapeRegex(city.trim())}$`,
                 $options: "i"
             };
         }
 
-        if (district?.trim()) {
+        if (district !== undefined) {
+            if (
+                typeof district !== "string" ||
+                district.trim().length > 100
+            ) {
+                return res.status(400).json({
+                    success: false,
+                    message: "Invalid district filter."
+                });
+            }
+
             filter["address.district"] = {
-                $regex: `^${district.trim()}$`,
+                $regex: `^${escapeRegex(district.trim())}$`,
                 $options: "i"
             };
         }
 
-        if (propertyType) {
+        if (propertyType !== undefined) {
             const allowedTypes = [
                 "house",
                 "apartment",
@@ -343,14 +625,14 @@ const getPublicProperties = async (req, res) => {
             if (!allowedTypes.includes(propertyType)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid property type"
+                    message: "Invalid property type."
                 });
             }
 
             filter.propertyType = propertyType;
         }
 
-        if (rentFrequency) {
+        if (rentFrequency !== undefined) {
             const allowedFrequencies = [
                 "daily",
                 "weekly",
@@ -361,7 +643,7 @@ const getPublicProperties = async (req, res) => {
             if (!allowedFrequencies.includes(rentFrequency)) {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid rent frequency"
+                    message: "Invalid rent frequency."
                 });
             }
 
@@ -377,7 +659,7 @@ const getPublicProperties = async (req, res) => {
                 if (!Number.isFinite(minimum) || minimum < 0) {
                     return res.status(400).json({
                         success: false,
-                        message: "Invalid minimum rent amount"
+                        message: "Invalid minimum rent amount."
                     });
                 }
 
@@ -390,7 +672,7 @@ const getPublicProperties = async (req, res) => {
                 if (!Number.isFinite(maximum) || maximum < 0) {
                     return res.status(400).json({
                         success: false,
-                        message: "Invalid maximum rent amount"
+                        message: "Invalid maximum rent amount."
                     });
                 }
 
@@ -404,7 +686,7 @@ const getPublicProperties = async (req, res) => {
             ) {
                 return res.status(400).json({
                     success: false,
-                    message: "Minimum rent cannot exceed maximum rent"
+                    message: "Minimum rent cannot exceed maximum rent."
                 });
             }
         }
@@ -412,10 +694,14 @@ const getPublicProperties = async (req, res) => {
         if (bedrooms !== undefined) {
             const bedroomCount = Number(bedrooms);
 
-            if (!Number.isInteger(bedroomCount) || bedroomCount < 0) {
+            if (
+                !Number.isInteger(bedroomCount) ||
+                bedroomCount < 0 ||
+                bedroomCount > 100
+            ) {
                 return res.status(400).json({
                     success: false,
-                    message: "Invalid bedroom count"
+                    message: "Invalid bedroom count."
                 });
             }
 
@@ -448,7 +734,7 @@ const getPublicProperties = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve available properties"
+            message: "Failed to retrieve available properties."
         });
     }
 };
@@ -461,7 +747,7 @@ const getPublicPropertyById = async (req, res) => {
         if (!mongoose.isValidObjectId(id)) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid property ID"
+                message: "Invalid property ID."
             });
         }
 
@@ -482,13 +768,13 @@ const getPublicPropertyById = async (req, res) => {
         if (!property) {
             return res.status(404).json({
                 success: false,
-                message: "Property not found or is not available"
+                message: "Property not found or is not available."
             });
         }
 
         return res.status(200).json({
             success: true,
-            message: "Property details retrieved successfully",
+            message: "Property details retrieved successfully.",
             property
         });
 
@@ -497,7 +783,7 @@ const getPublicPropertyById = async (req, res) => {
 
         return res.status(500).json({
             success: false,
-            message: "Failed to retrieve property details"
+            message: "Failed to retrieve property details."
         });
     }
 };
