@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Search,
   SlidersHorizontal,
@@ -11,100 +11,114 @@ import {
   Wrench,
   ClipboardCheck,
   Building2,
-  UserRound,
   Trash2,
   Check,
+  RefreshCw,
+  UserRound,
+  AlertCircle,
 } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
+import api from "../../services/api";
 
-const initialNotifications = [
-  {
-    id: 1,
-    title: "New Property Submitted",
-    message: "A new property has been submitted for admin approval.",
-    type: "Property",
-    date: "2026-12-28 09:30 AM",
-    read: false,
-  },
-  {
-    id: 2,
-    title: "New Rental Application",
-    message: "Kasun Perera submitted a rental application for Modern Apartment in Negombo.",
-    type: "Application",
-    date: "2026-12-27 03:15 PM",
-    read: false,
-  },
-  {
-    id: 3,
-    title: "Rent Payment Submitted",
-    message: "A tenant submitted a bank transfer payment for verification.",
-    type: "Payment",
-    date: "2026-12-27 11:45 AM",
-    read: true,
-  },
-  {
-    id: 4,
-    title: "Maintenance Request Received",
-    message: "A new plumbing maintenance request has been submitted.",
-    type: "Maintenance",
-    date: "2026-12-26 02:20 PM",
-    read: false,
-  },
-  {
-    id: 5,
-    title: "Inspection Requested",
-    message: "A tenant requested a property inspection.",
-    type: "Inspection",
-    date: "2026-12-25 10:00 AM",
-    read: true,
-  },
-  {
-    id: 6,
-    title: "Rental Agreement Update",
-    message: "A rental agreement has been accepted by the tenant.",
-    type: "Agreement",
-    date: "2026-12-24 04:10 PM",
-    read: true,
-  },
-];
+const typeLabels = {
+  property: "Property",
+  rental_application: "Application",
+  rental_agreement: "Agreement",
+  rent_payment: "Payment",
+  maintenance_request: "Maintenance",
+  property_inspection: "Inspection",
+  system: "System",
+};
 
 const typeStyles = {
-  Property: "bg-[#F5EFE6] text-[#A85C49]",
-  Application: "bg-blue-50 text-blue-700",
-  Agreement: "bg-purple-50 text-purple-700",
-  Payment: "bg-emerald-50 text-emerald-700",
-  Maintenance: "bg-orange-50 text-orange-700",
-  Inspection: "bg-amber-50 text-amber-700",
+  property: "bg-[#F5EFE6] text-[#A85C49]",
+  rental_application: "bg-blue-50 text-blue-700",
+  rental_agreement: "bg-purple-50 text-purple-700",
+  rent_payment: "bg-emerald-50 text-emerald-700",
+  maintenance_request: "bg-orange-50 text-orange-700",
+  property_inspection: "bg-amber-50 text-amber-700",
+  system: "bg-gray-100 text-gray-700",
 };
 
 const typeIcons = {
-  Property: Building2,
-  Application: FileText,
-  Agreement: FileText,
-  Payment: CreditCard,
-  Maintenance: Wrench,
-  Inspection: ClipboardCheck,
+  property: Building2,
+  rental_application: FileText,
+  rental_agreement: FileText,
+  rent_payment: CreditCard,
+  maintenance_request: Wrench,
+  property_inspection: ClipboardCheck,
+  system: Bell,
+};
+
+const formatDate = (date) => {
+  if (!date) return "Date unavailable";
+
+  const parsedDate = new Date(date);
+
+  if (Number.isNaN(parsedDate.getTime())) {
+    return "Date unavailable";
+  }
+
+  return parsedDate.toLocaleString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 };
 
 function AdminNotifications() {
-  const [notifications, setNotifications] = useState(initialNotifications);
+  const [notifications, setNotifications] = useState([]);
   const [search, setSearch] = useState("");
   const [readFilter, setReadFilter] = useState("All");
   const [typeFilter, setTypeFilter] = useState("All");
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [actionLoading, setActionLoading] = useState("");
+
+  const fetchNotifications = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const response = await api.get("/notifications", {
+        params: {
+          page: 1,
+          limit: 100,
+        },
+      });
+
+      setNotifications(response.data.notifications || []);
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Failed to load notifications. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchNotifications();
+  }, [fetchNotifications]);
 
   const filteredNotifications = useMemo(() => {
     return notifications.filter((notification) => {
       const searchValue = search.toLowerCase();
 
       const matchesSearch =
-        notification.title.toLowerCase().includes(searchValue) ||
-        notification.message.toLowerCase().includes(searchValue);
+        notification.title?.toLowerCase().includes(searchValue) ||
+        notification.message?.toLowerCase().includes(searchValue) ||
+        notification.sender?.name?.toLowerCase().includes(searchValue);
 
       const matchesRead =
         readFilter === "All" ||
-        (readFilter === "Unread" && !notification.read) ||
-        (readFilter === "Read" && notification.read);
+        (readFilter === "Unread" && !notification.isRead) ||
+        (readFilter === "Read" && notification.isRead);
 
       const matchesType =
         typeFilter === "All" || notification.type === typeFilter;
@@ -114,32 +128,76 @@ function AdminNotifications() {
   }, [notifications, search, readFilter, typeFilter]);
 
   const unreadCount = notifications.filter(
-    (notification) => !notification.read
+    (notification) => !notification.isRead
   ).length;
 
-  const markAsRead = (id) => {
-    setNotifications((current) =>
-      current.map((notification) =>
-        notification.id === id
-          ? { ...notification, read: true }
-          : notification
-      )
-    );
+  const markAsRead = async (id) => {
+    try {
+      setActionLoading(id);
+
+      await api.patch(`/notifications/${id}/read`);
+
+      setNotifications((current) =>
+        current.map((notification) =>
+          notification._id === id
+            ? {
+                ...notification,
+                isRead: true,
+                readAt: new Date().toISOString(),
+              }
+            : notification
+        )
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Failed to mark notification as read."
+      );
+    } finally {
+      setActionLoading("");
+    }
   };
 
-  const markAllAsRead = () => {
-    setNotifications((current) =>
-      current.map((notification) => ({
-        ...notification,
-        read: true,
-      }))
-    );
+  const markAllAsRead = async () => {
+    try {
+      setActionLoading("all");
+
+      await api.patch("/notifications/read-all");
+
+      setNotifications((current) =>
+        current.map((notification) => ({
+          ...notification,
+          isRead: true,
+          readAt: notification.readAt || new Date().toISOString(),
+        }))
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Failed to mark all notifications as read."
+      );
+    } finally {
+      setActionLoading("");
+    }
   };
 
-  const deleteNotification = (id) => {
-    setNotifications((current) =>
-      current.filter((notification) => notification.id !== id)
-    );
+  const deleteNotification = async (id) => {
+    try {
+      setActionLoading(id);
+
+      await api.delete(`/notifications/${id}`);
+
+      setNotifications((current) =>
+        current.filter((notification) => notification._id !== id)
+      );
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+          "Failed to delete notification."
+      );
+    } finally {
+      setActionLoading("");
+    }
   };
 
   const summaryCards = [
@@ -175,16 +233,45 @@ function AdminNotifications() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={markAllAsRead}
-          disabled={unreadCount === 0}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#482D3F] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#5C3A50] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <CheckCheck size={17} />
-          Mark All as Read
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={fetchNotifications}
+            disabled={loading}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#EAE2DC] bg-white px-4 py-3 text-sm font-semibold text-[#685563] transition hover:bg-[#FCFAF8] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RefreshCw size={17} />
+            Refresh
+          </button>
+
+          <button
+            type="button"
+            onClick={markAllAsRead}
+            disabled={unreadCount === 0 || actionLoading === "all"}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#482D3F] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#5C3A50] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <CheckCheck size={17} />
+            {actionLoading === "all" ? "Updating..." : "Mark All as Read"}
+          </button>
+        </div>
       </div>
+
+      {error && (
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertCircle size={18} />
+            <span>{error}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="font-semibold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="mb-7 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {summaryCards.map((card) => {
@@ -205,7 +292,9 @@ function AdminNotifications() {
                   </h3>
                 </div>
 
-                <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${card.color}`}>
+                <div
+                  className={`flex h-12 w-12 items-center justify-center rounded-xl ${card.color}`}
+                >
                   <Icon size={22} />
                 </div>
               </div>
@@ -258,98 +347,127 @@ function AdminNotifications() {
                 className="w-full bg-transparent text-sm text-[#685563] outline-none"
               >
                 <option value="All">All Types</option>
-                <option value="Property">Property</option>
-                <option value="Application">Application</option>
-                <option value="Agreement">Agreement</option>
-                <option value="Payment">Payment</option>
-                <option value="Maintenance">Maintenance</option>
-                <option value="Inspection">Inspection</option>
+                <option value="property">Property</option>
+                <option value="rental_application">Application</option>
+                <option value="rental_agreement">Agreement</option>
+                <option value="rent_payment">Payment</option>
+                <option value="maintenance_request">Maintenance</option>
+                <option value="property_inspection">Inspection</option>
+                <option value="system">System</option>
               </select>
             </div>
           </div>
         </div>
 
         <div className="divide-y divide-[#F0EBE6]">
-          {filteredNotifications.map((notification) => {
-            const Icon = typeIcons[notification.type] || Bell;
+          {loading ? (
+            <div className="flex flex-col items-center px-5 py-16 text-center">
+              <RefreshCw size={30} className="animate-spin text-[#A85C49]" />
+              <p className="mt-3 text-sm text-[#968B8D]">
+                Loading notifications...
+              </p>
+            </div>
+          ) : filteredNotifications.length > 0 ? (
+            filteredNotifications.map((notification) => {
+              const Icon = typeIcons[notification.type] || Bell;
+              const style =
+                typeStyles[notification.type] ||
+                "bg-gray-100 text-gray-700";
+              const label =
+                typeLabels[notification.type] || "System";
 
-            return (
-              <div
-                key={notification.id}
-                className={`flex flex-col gap-4 p-5 transition hover:bg-[#FCFAF8] sm:flex-row sm:items-start ${
-                  !notification.read ? "bg-[#FCFAF8]" : "bg-white"
-                }`}
-              >
-                <div className="flex shrink-0 items-center justify-center">
-                  <div className={`flex h-12 w-12 items-center justify-center rounded-xl ${typeStyles[notification.type]}`}>
-                    <Icon size={21} />
+              return (
+                <div
+                  key={notification._id}
+                  className={`flex flex-col gap-4 p-5 transition hover:bg-[#FCFAF8] sm:flex-row sm:items-start ${
+                    !notification.isRead ? "bg-[#FCFAF8]" : "bg-white"
+                  }`}
+                >
+                  <div className="flex shrink-0 items-center justify-center">
+                    <div
+                      className={`flex h-12 w-12 items-center justify-center rounded-xl ${style}`}
+                    >
+                      <Icon size={21} />
+                    </div>
                   </div>
-                </div>
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h4 className="text-sm font-semibold text-[#482D3F]">
-                      {notification.title}
-                    </h4>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h4 className="text-sm font-semibold text-[#482D3F]">
+                        {notification.title}
+                      </h4>
 
-                    {!notification.read && (
-                      <span className="h-2 w-2 rounded-full bg-[#C66B50]" />
+                      {!notification.isRead && (
+                        <span className="h-2 w-2 rounded-full bg-[#C66B50]" />
+                      )}
+
+                      <span
+                        className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${style}`}
+                      >
+                        {label}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-sm leading-6 text-[#817579]">
+                      {notification.message}
+                    </p>
+
+                    {notification.sender?.name && (
+                      <p className="mt-2 flex items-center gap-1.5 text-xs text-[#968B8D]">
+                        <UserRound size={13} />
+                        From: {notification.sender.name}
+                      </p>
                     )}
 
-                    <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${typeStyles[notification.type]}`}>
-                      {notification.type}
-                    </span>
+                    <p className="mt-3 text-xs text-[#A99FA0]">
+                      {formatDate(notification.createdAt)}
+                    </p>
                   </div>
 
-                  <p className="mt-2 text-sm leading-6 text-[#817579]">
-                    {notification.message}
-                  </p>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {!notification.isRead && (
+                      <button
+                        type="button"
+                        onClick={() => markAsRead(notification._id)}
+                        disabled={actionLoading === notification._id}
+                        title="Mark as read"
+                        aria-label="Mark as read"
+                        className="rounded-lg p-2 text-emerald-600 transition hover:bg-emerald-50 disabled:opacity-50"
+                      >
+                        <Check size={18} />
+                      </button>
+                    )}
 
-                  <p className="mt-3 text-xs text-[#A99FA0]">
-                    {notification.date}
-                  </p>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  {!notification.read && (
                     <button
                       type="button"
-                      onClick={() => markAsRead(notification.id)}
-                      title="Mark as read"
-                      aria-label="Mark as read"
-                      className="rounded-lg p-2 text-emerald-600 transition hover:bg-emerald-50"
+                      onClick={() => deleteNotification(notification._id)}
+                      disabled={actionLoading === notification._id}
+                      title="Delete notification"
+                      aria-label="Delete notification"
+                      className="rounded-lg p-2 text-red-500 transition hover:bg-red-50 disabled:opacity-50"
                     >
-                      <Check size={18} />
+                      <Trash2 size={18} />
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => deleteNotification(notification.id)}
-                    title="Delete notification"
-                    aria-label="Delete notification"
-                    className="rounded-lg p-2 text-red-500 transition hover:bg-red-50"
-                  >
-                    <Trash2 size={18} />
-                  </button>
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          ) : (
+            <div className="px-5 py-16 text-center">
+              <Bell size={35} className="mx-auto text-[#C9BDBB]" />
+              <h4 className="mt-3 font-semibold text-[#482D3F]">
+                No notifications found
+              </h4>
+              <p className="mt-1 text-sm text-[#968B8D]">
+                Try changing your search or filters.
+              </p>
+            </div>
+          )}
         </div>
 
-        {filteredNotifications.length === 0 && (
-          <div className="px-5 py-16 text-center">
-            <Bell
-              size={35}
-              className="mx-auto text-[#C9BDBB]"
-            />
-            <h4 className="mt-3 font-semibold text-[#482D3F]">
-              No notifications found
-            </h4>
-            <p className="mt-1 text-sm text-[#968B8D]">
-              Try changing your search or filters.
-            </p>
+        {!loading && notifications.length > 0 && (
+          <div className="border-t border-[#F0EBE6] px-5 py-3 text-xs text-[#968B8D]">
+            Showing {filteredNotifications.length} of {notifications.length} loaded notifications.
           </div>
         )}
       </section>
