@@ -1,5 +1,8 @@
 
 import { useLocation, useNavigate } from "react-router-dom";
+import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
+
 import {
   House,
   LayoutDashboard,
@@ -35,11 +38,45 @@ function Sidebar({ isOpen, onClose }) {
     onClose();
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    navigate("/login", { replace: true });
-    onClose();
+  const handleLogout = async () => {
+    const result = await Swal.fire({
+      title: "Are you sure?",
+      text: "You will be signed out of your Rentify account.",
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Yes, Sign Out",
+      cancelButtonText: "Cancel",
+      reverseButtons: true,
+      focusCancel: true,
+      confirmButtonColor: "#482D3F",
+      cancelButtonColor: "#8B8589",
+      background: "#FFFCF8",
+      color: "#29262B",
+      customClass: {
+        popup: "rentify-swal-popup",
+        title: "rentify-swal-title",
+        confirmButton: "rentify-swal-confirm",
+        cancelButton: "rentify-swal-cancel",
+      },
+    });
+
+    if (result.isConfirmed) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+
+      onClose();
+      navigate("/login", { replace: true });
+
+      await Swal.fire({
+        title: "Signed Out!",
+        text: "You have been successfully signed out.",
+        icon: "success",
+        confirmButtonText: "OK",
+        confirmButtonColor: "#482D3F",
+        background: "#FFFCF8",
+        color: "#29262B",
+      });
+    }
   };
 
   const settingsActive = location.pathname === "/admin/settings";
